@@ -1,0 +1,36 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "zygame1314page",
+  "main": "worker.js",
+  "compatibility_date": "2025-07-25",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "personal-website-db",
+      "database_id": "734fea9e-eea0-4680-ae7e-7db5a0d792fb"
+    },
+    {
+      "binding": "CODE_MANAGER_DB",
+      "database_name": "xiaoya-auth-db",
+      "database_id": "9e6be56a-3067-41ec-8fbb-5613ed6506c8"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "POLL_RESULTS",
+      "id": "0cf7f5560cd047868bda7d2febd9ed69"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "R2_BUCKET",
+      "bucket_name": "personal-website-assets"
+    }
+  ]
+}

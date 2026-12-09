@@ -19,13 +19,9 @@ export default defineConfig({
       }
     },
   },
-    plugins: [
+  plugins: [
     viteStaticCopy({
       targets: [
-        {
-          src: 'functions',
-          dest: ''
-        },
         {
           src: 'js/lib',
           dest: 'js'
