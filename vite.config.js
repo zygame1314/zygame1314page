@@ -10,7 +10,8 @@ export default defineConfig({
         admin: resolve(__dirname, 'admin/index.html'),
         login: resolve(__dirname, 'admin/login/index.html'),
       },
-      output: {\n        manualChunks(id) {
+      output: {
+        manualChunks(id) {
           if (id.includes('node_modules')) {
             return 'vendor';
           }
