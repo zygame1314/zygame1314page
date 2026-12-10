@@ -4,7 +4,7 @@ let currentModel;
 let live2dInitialized = false;
 let live2dDisabled = false;
 const MOBILE_THRESHOLD = 1200;
-const modelBasePath = 'https://bucket.zygame1314.site/static/live2d/';
+const modelBasePath = 'https://bucket.zygame1314.com/static/live2d/';
 const modelName = 'Doro';
 const modelJsonPath = `${modelBasePath}${modelName}/${modelName}.model3.json`;
 const canvasContainer = document.getElementById('L2dCanvas');

@@ -8,7 +8,7 @@ Allow: /
 Allow: /articles/
 Allow: /css/
 Allow: /js/
-Allow: https://bucket.zygame1314.site/static/images/
+Allow: https://bucket.zygame1314.com/static/images/
 
 # 禁止访问后端功能目录
 Disallow: /functions/
@@ -21,7 +21,7 @@ Disallow: /*.ani$
 Disallow: /*.crs$
 
 # 网站地图位置
-Sitemap: https://blog.zygame1314.site/sitemap.xml
+Sitemap: https://blog.zygame1314.com/sitemap.xml
 
 # 爬取延迟（可选，防止过于频繁的请求）
 Crawl-delay: 1

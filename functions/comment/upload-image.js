@@ -35,7 +35,7 @@ export async function onRequestPost(context) {
                 contentType: 'image/webp',
             },
         });
-        const imageUrl = `https://bucket.zygame1314.site/${r2ObjectKey}`;
+        const imageUrl = `https://bucket.zygame1314.com/${r2ObjectKey}`;
         return new Response(
             JSON.stringify({
                 success: true,

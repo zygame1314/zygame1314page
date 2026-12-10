@@ -39,7 +39,7 @@ export async function onRequestPost(context) {
                 contentType: 'audio/webm'
             },
         });
-        const audioUrl = `https://bucket.zygame1314.site/${r2ObjectKey}`;
+        const audioUrl = `https://bucket.zygame1314.com/${r2ObjectKey}`;
         return new Response(
             JSON.stringify({
                 success: true,

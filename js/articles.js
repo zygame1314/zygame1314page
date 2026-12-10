@@ -573,7 +573,7 @@ class ArticlesManager {
         walineContainer.innerHTML = '';
         return init({
             el: '#waline',
-            serverURL: 'https://comment.zygame1314.site',
+            serverURL: 'https://comment.zygame1314.com',
             placeholder: '说点什么……',
             meta: ['nick', 'mail'],
             requiredMeta: ['nick', 'mail'],

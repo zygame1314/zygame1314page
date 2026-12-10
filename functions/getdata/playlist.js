@@ -12,10 +12,10 @@ export async function onRequestGet(context) {
         `).all();
         const songs = results.map(song => {
             if (song.path && song.path.startsWith('/')) {
-                song.path = `https://bucket.zygame1314.site${song.path}`;
+                song.path = `https://bucket.zygame1314.com${song.path}`;
             }
             if (song.cover && song.cover.startsWith('/')) {
-                song.cover = `https://bucket.zygame1314.site${song.cover}`;
+                song.cover = `https://bucket.zygame1314.com${song.cover}`;
             }
             return song;
         });
