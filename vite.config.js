@@ -10,8 +10,7 @@ export default defineConfig({
         admin: resolve(__dirname, 'admin/index.html'),
         login: resolve(__dirname, 'admin/login/index.html'),
       },
-      output: {
-        manualChunks(id) {
+      output: {\n        manualChunks(id) {
           if (id.includes('node_modules')) {
             return 'vendor';
           }
@@ -48,6 +47,14 @@ export default defineConfig({
         },
         {
           src: 'cursors',
+          dest: ''
+        },
+        {
+          src: 'sitemap.xml',
+          dest: ''
+        },
+        {
+          src: 'robots.txt',
           dest: ''
         }
       ]
