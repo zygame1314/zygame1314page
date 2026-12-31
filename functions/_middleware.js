@@ -1,9 +1,34 @@
+import { resolveAllowedCommentOrigin } from './comment/upload-image.js';
+
 export async function onRequest(context) {
   const { request, next, env } = context;
   const url = new URL(request.url);
   const pathname = url.pathname;
+  const normalizedPathname = pathname.replace(/\/+$/, '') || '/';
+  const isCommentUploadRoute = normalizedPathname === '/comment/upload-image';
 
   if (request.method === 'OPTIONS') {
+    if (isCommentUploadRoute) {
+      const allowedOrigin = resolveAllowedCommentOrigin(request, env);
+      if (!allowedOrigin) {
+        return new Response(null, {
+          status: 403,
+          headers: {
+            Vary: 'Origin',
+          },
+        });
+      }
+      return new Response(null, {
+        status: 204,
+        headers: {
+          'Access-Control-Allow-Origin': allowedOrigin,
+          'Access-Control-Allow-Methods': 'POST, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-last-request-time',
+          Vary: 'Origin',
+        },
+      });
+    }
+
     return new Response(null, {
       headers: {
         'Access-Control-Allow-Origin': '*',
@@ -98,9 +123,20 @@ export async function onRequest(context) {
 
   // Apply CORS headers to all responses from functions
   const headers = new Headers(response.headers);
-  headers.set('Access-Control-Allow-Origin', '*');
-  headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-last-request-time');
+  if (isCommentUploadRoute) {
+    const allowedOrigin = resolveAllowedCommentOrigin(request, env);
+    headers.delete('Access-Control-Allow-Origin');
+    if (allowedOrigin && request.headers.get('Origin')) {
+      headers.set('Access-Control-Allow-Origin', allowedOrigin);
+    }
+    headers.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-last-request-time');
+    headers.set('Vary', 'Origin');
+  } else {
+    headers.set('Access-Control-Allow-Origin', '*');
+    headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-last-request-time');
+  }
 
   return new Response(response.body, {
     status: response.status,
