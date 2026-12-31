@@ -1,3 +1,5 @@
+import { withEdgeCache } from '../utils.js';
+
 const FRESH_TTL_SECONDS = 60;
 const STALE_TTL_SECONDS = 30 * 60;
 const STEAM_ID64_OFFSET = 76561197960265728n;
@@ -41,39 +43,6 @@ function jsonResponse(data, status = 200, extraHeaders = {}) {
             ...extraHeaders,
         },
     });
-}
-
-function getEdgeCache() {
-    try {
-        return typeof caches !== 'undefined' && caches.default ? caches.default : null;
-    } catch {
-        return null;
-    }
-}
-
-async function readCache(cache, key) {
-    if (!cache) return null;
-    try {
-        const cached = await cache.match(key);
-        return cached ? await cached.json() : null;
-    } catch (error) {
-        console.error('Steam status cache read failed:', error);
-        return null;
-    }
-}
-
-async function writeCache(cache, key, data, ttlSeconds) {
-    if (!cache) return;
-    try {
-        await cache.put(key, new Response(JSON.stringify(data), {
-            headers: {
-                'Content-Type': 'application/json; charset=utf-8',
-                'Cache-Control': `public, max-age=${ttlSeconds}`,
-            },
-        }));
-    } catch (error) {
-        console.error('Steam status cache write failed:', error);
-    }
 }
 
 function communityAssetUrl(assetPath) {
@@ -209,7 +178,7 @@ export function onRequestOptions() {
 }
 
 export async function onRequestGet(context) {
-    const { env, request } = context;
+    const { env } = context;
     const steamId64 = getSteamId64(env);
     const apiKey = String(env.STEAM_API_KEY || '').trim();
 
@@ -223,34 +192,26 @@ export async function onRequestGet(context) {
         }, 500);
     }
 
-    const cache = getEdgeCache();
-    const cacheBase = new URL(request.url);
-    cacheBase.search = '';
-    const freshCacheKey = new Request(`${cacheBase.toString()}?tier=fresh`);
-    const staleCacheKey = new Request(`${cacheBase.toString()}?tier=stale`);
-
-    const freshData = await readCache(cache, freshCacheKey);
-    if (freshData) {
-        return jsonResponse(freshData, 200, { 'X-Steam-Cache': 'HIT' });
-    }
-
-    try {
-        const player = await fetchSteamStatus(steamId64, apiKey);
-        const responseData = { success: true, player };
-        await writeCache(cache, freshCacheKey, responseData, FRESH_TTL_SECONDS);
-        await writeCache(cache, staleCacheKey, responseData, STALE_TTL_SECONDS);
-        return jsonResponse(responseData);
-    } catch (error) {
-        console.error('Steam status API error:', error);
-        const staleData = await readCache(cache, staleCacheKey);
-        if (staleData) {
-            console.warn('Serving stale Steam status because the Steam Web API request failed');
-            return jsonResponse({ ...staleData, stale: true }, 200, { 'X-Steam-Cache': 'STALE' });
-        }
-        return jsonResponse({
-            success: false,
-            error: 'Failed to fetch Steam profile data',
-            message: error.message,
-        }, 503, { 'Retry-After': '60' });
-    }
+    return withEdgeCache(context, {
+        freshTtlSeconds: FRESH_TTL_SECONDS,
+        staleTtlSeconds: STALE_TTL_SECONDS,
+        cacheControl: 'no-store',
+        staleCacheControl: 'no-store',
+        cacheHeaderName: 'X-Steam-Cache',
+        contentType: 'application/json; charset=utf-8',
+        label: 'Steam status cache',
+        fetcher: async () => {
+            const player = await fetchSteamStatus(steamId64, apiKey);
+            return { success: true, player };
+        },
+        onStale: (staleData) => ({ ...staleData, stale: true }),
+        onError: (error) => {
+            console.error('Steam status API error:', error);
+            return jsonResponse({
+                success: false,
+                error: 'Failed to fetch Steam profile data',
+                message: error.message,
+            }, 503, { 'Retry-After': '60' });
+        },
+    });
 }
