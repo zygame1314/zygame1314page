@@ -1,8 +1,18 @@
 export function onRequestOptions() {
   return new Response(null, { status: 204 });
 }
+const MAX_LIMIT = 100;
+
+function parseNonNegativeInteger(value) {
+    if (typeof value !== 'string' || !/^\d+$/.test(value)) {
+        return null;
+    }
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
 export async function onRequestGet(context) {
-    const { env } = context;
+    const { env, request } = context;
     try {
         if (!env.DB) {
             return new Response('D1 数据库绑定 (DB) 未找到。请检查 Pages 项目设置。', {
@@ -12,9 +22,51 @@ export async function onRequestGet(context) {
                 }
             });
         }
-        const stmt = env.DB.prepare(
-            'SELECT id, title, date, excerpt, thumbnail, contentUrl, tags, aiAssistants FROM articles ORDER BY date DESC'
-        );
+
+        const searchParams = request?.url ? new URL(request.url).searchParams : new URLSearchParams();
+        const limitParam = searchParams.get('limit');
+        const offsetParam = searchParams.get('offset');
+
+        let limit = null;
+        let offset = null;
+
+        if (limitParam !== null) {
+            limit = parseNonNegativeInteger(limitParam);
+            if (limit === null || limit < 1 || limit > MAX_LIMIT) {
+                return new Response(JSON.stringify({
+                    error: `Invalid limit parameter. Must be an integer between 1 and ${MAX_LIMIT}.`
+                }), {
+                    status: 400,
+                    headers: {
+                        'Content-Type': 'application/json',
+                    }
+                });
+            }
+        }
+
+        if (offsetParam !== null) {
+            offset = parseNonNegativeInteger(offsetParam);
+            if (offset === null || offset < 0) {
+                return new Response(JSON.stringify({
+                    error: 'Invalid offset parameter. Must be a non-negative integer.'
+                }), {
+                    status: 400,
+                    headers: {
+                        'Content-Type': 'application/json',
+                    }
+                });
+            }
+        }
+
+        const baseQuery = 'SELECT id, title, date, excerpt, thumbnail, contentUrl, tags, aiAssistants FROM articles ORDER BY date DESC';
+        let stmt;
+        if (limit !== null) {
+            stmt = env.DB.prepare(`${baseQuery} LIMIT ? OFFSET ?`).bind(limit, offset ?? 0);
+        } else if (offset !== null) {
+            stmt = env.DB.prepare(`${baseQuery} LIMIT -1 OFFSET ?`).bind(offset);
+        } else {
+            stmt = env.DB.prepare(baseQuery);
+        }
         const { results } = await stmt.all();
         if (results && results.length > 0) {
             const articles = results.map(article => {

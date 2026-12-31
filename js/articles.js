@@ -1,32 +1,18 @@
-import { init } from '@waline/client';
 import { API_BASE } from './config.js';
 import { showNotification } from './showNotification.js';
-import hljs from 'highlight.js/lib/core';
-import 'highlight.js/styles/atom-one-dark.css';
-import javascript from 'highlight.js/lib/languages/javascript';
-import dos from 'highlight.js/lib/languages/dos';
-import bash from 'highlight.js/lib/languages/bash';
-import plaintext from 'highlight.js/lib/languages/plaintext';
-import yaml from 'highlight.js/lib/languages/yaml';
-import glsl from 'highlight.js/lib/languages/glsl';
-import json from 'highlight.js/lib/languages/json';
-import sql from 'highlight.js/lib/languages/sql';
 
-hljs.registerLanguage('javascript', javascript);
-hljs.registerLanguage('js', javascript);
-hljs.registerLanguage('dos', dos);
-hljs.registerLanguage('bash', bash);
-hljs.registerLanguage('plaintext', plaintext);
-hljs.registerLanguage('yaml', yaml);
-hljs.registerLanguage('glsl', glsl);
-hljs.registerLanguage('json', json);
-hljs.registerLanguage('sql', sql);
-
-if (!document.querySelector('link[href*="@waline"]')) {
-    document.head.insertAdjacentHTML('beforeend',
-        '<link rel="stylesheet" href="/css/lib/waline.css">'
-    );
-}
+const LANGUAGE_LOADERS = {
+    javascript: () => import('highlight.js/lib/languages/javascript'),
+    js: () => import('highlight.js/lib/languages/javascript'),
+    dos: () => import('highlight.js/lib/languages/dos'),
+    bash: () => import('highlight.js/lib/languages/bash'),
+    plaintext: () => import('highlight.js/lib/languages/plaintext'),
+    yaml: () => import('highlight.js/lib/languages/yaml'),
+    yml: () => import('highlight.js/lib/languages/yaml'),
+    glsl: () => import('highlight.js/lib/languages/glsl'),
+    json: () => import('highlight.js/lib/languages/json'),
+    sql: () => import('highlight.js/lib/languages/sql'),
+};
 
 class ArticlesManager {
     constructor() {
@@ -35,6 +21,17 @@ class ArticlesManager {
         this.searchHistory = JSON.parse(localStorage.getItem('searchHistory') || '[]');
         this.batchSize = 6;
         this.currentIndex = 0;
+        this.nextOffset = 0;
+        this.hasMoreServerArticles = true;
+        this.allMetadataLoaded = false;
+        this.fullMetadataPromise = null;
+        this.hljsPromise = null;
+        this.walineModulePromise = null;
+        this.walineInstance = null;
+        this.walineInitialized = false;
+        this.walineObserver = null;
+        this.walineFlipListenerAttached = false;
+        this.scrollObserver = null;
         this.loading = false;
         this.allLoaded = false;
         this.selectedTags = new Set();
@@ -88,7 +85,10 @@ class ArticlesManager {
                     this.currentIndex = 0;
                     this.loading = false;
                     this.allLoaded = false;
-                    await this.loadArticles();
+                    if (this.articles.length === 0) {
+                        await this.loadArticlesPage();
+                        this.renderTagsFilter();
+                    }
 
                     const sections = document.querySelector('.main-content').children;
                     Array.from(sections).forEach(section => {
@@ -100,13 +100,23 @@ class ArticlesManager {
                     window.handleHomeView();
                     this.renderArticles(false);
                     this.setupScrollListener();
-                    this.initWaline();
+                    if (this.walineInitialized) {
+                        await this.initWaline();
+                    } else {
+                        this.setupLazyWaline();
+                    }
                 }
             } else if (path.startsWith('/article/')) {
                 const articleId = path.replace('/article/', '');
-                const article = this.articles.find(a =>
+                let article = this.articles.find(a =>
                     a.contentUrl.replace('/articles/content/', '').replace('.html', '') === articleId
                 );
+                if (!article && !this.allMetadataLoaded) {
+                    await this.ensureAllArticlesLoaded();
+                    article = this.articles.find(a =>
+                        a.contentUrl.replace('/articles/content/', '').replace('.html', '') === articleId
+                    );
+                }
                 if (article) {
                     this.currentIndex = 0;
                     this.loading = false;
@@ -121,7 +131,6 @@ class ArticlesManager {
                 this.transitionMask.classList.remove('reverse');
                 if (path === '/') {
                     this.loading = false;
-                    this.allLoaded = false;
                     this.updateLoadingIndicator();
                 }
             }, 500);
@@ -143,11 +152,16 @@ class ArticlesManager {
         const suggestions = document.querySelector('.search-suggestions');
         const grid = document.querySelector('.articles-grid');
 
-        searchInput.addEventListener('input', (e) => {
-            this.showSuggestions(e.target.value);
+        searchInput.addEventListener('input', async (e) => {
+            const value = e.target.value;
+            if (value.trim()) {
+                await this.ensureAllArticlesLoaded();
+            }
+            this.showSuggestions(searchInput.value);
         });
 
-        searchInput.addEventListener('focus', () => {
+        searchInput.addEventListener('focus', async () => {
+            await this.ensureAllArticlesLoaded();
             if (searchInput.value) {
                 this.showSuggestions(searchInput.value);
             }
@@ -159,10 +173,11 @@ class ArticlesManager {
             }
         });
 
-        const handleSearch = () => {
+        const handleSearch = async () => {
             const query = searchInput.value.trim();
             if (!query) return;
 
+            await this.ensureAllArticlesLoaded();
             this.searchQuery = query.toLowerCase();
             this.addToHistory(query);
             this.currentIndex = 0;
@@ -294,9 +309,11 @@ class ArticlesManager {
             tag.textContent = this.searchHistory[0];
             tag.style.opacity = '0';
 
-            tag.addEventListener('click', () => {
-                document.getElementById('article-search').value = this.searchHistory[0];
-                this.searchQuery = this.searchHistory[0].toLowerCase();
+            tag.addEventListener('click', async () => {
+                const queryText = tag.textContent;
+                await this.ensureAllArticlesLoaded();
+                document.getElementById('article-search').value = queryText;
+                this.searchQuery = queryText.toLowerCase();
                 this.currentIndex = 0;
                 this.renderArticles();
             });
@@ -330,7 +347,8 @@ class ArticlesManager {
                     const tag = document.createElement('span');
                     tag.className = 'history-tag';
                     tag.textContent = query;
-                    tag.addEventListener('click', () => {
+                    tag.addEventListener('click', async () => {
+                        await this.ensureAllArticlesLoaded();
                         document.getElementById('article-search').value = query;
                         this.searchQuery = query.toLowerCase();
                         this.currentIndex = 0;
@@ -390,20 +408,27 @@ class ArticlesManager {
 
     renderTagsFilter() {
         const tagsFilter = document.querySelector('.tags-filter');
+        if (!tagsFilter) return;
+        tagsFilter.innerHTML = '';
         const allTags = this.getAllTags();
 
         allTags.forEach(tag => {
             const tagElement = document.createElement('span');
             tagElement.className = 'filter-tag';
+            if (this.selectedTags.has(tag)) {
+                tagElement.classList.add('active');
+            }
             tagElement.textContent = tag;
 
-            tagElement.addEventListener('click', () => {
-                tagElement.classList.toggle('active');
+            tagElement.addEventListener('click', async () => {
                 if (this.selectedTags.has(tag)) {
                     this.selectedTags.delete(tag);
+                    tagElement.classList.remove('active');
                 } else {
                     this.selectedTags.add(tag);
+                    tagElement.classList.add('active');
                 }
+                await this.ensureAllArticlesLoaded();
                 this.currentIndex = 0;
                 this.renderArticles();
             });
@@ -437,7 +462,7 @@ class ArticlesManager {
             return;
         }
 
-        const endIndex = this.currentIndex + this.batchSize;
+        const endIndex = Math.min(this.currentIndex + this.batchSize, filteredArticles.length);
         const currentBatch = filteredArticles.slice(this.currentIndex, endIndex);
 
         currentBatch.forEach(article => {
@@ -446,7 +471,8 @@ class ArticlesManager {
         });
 
         this.currentIndex = endIndex;
-        this.allLoaded = this.currentIndex >= filteredArticles.length;
+        const isFiltering = Boolean(this.searchQuery) || this.selectedTags.size > 0;
+        this.allLoaded = this.currentIndex >= filteredArticles.length && (isFiltering || !this.hasMoreServerArticles);
         this.loading = false;
         this.updateLoadingIndicator();
     }
@@ -455,7 +481,7 @@ class ArticlesManager {
         const path = window.location.pathname;
 
         if (path.startsWith('/article/')) {
-            await this.loadArticles();
+            await this.ensureAllArticlesLoaded();
             const articleId = path.replace('/article/', '');
             const article = this.articles.find(a =>
                 a.contentUrl.replace('/articles/content/', '').replace('.html', '') === articleId
@@ -476,14 +502,59 @@ class ArticlesManager {
                 await this.showArticle(article, true, true);
             }
         } else {
-            await this.loadArticles();
+            await this.loadArticlesPage();
             this.renderTagsFilter();
             this.renderArticles();
-            this.initWaline();
+            this.setupLazyWaline();
             this.setupScrollListener();
             this.loading = false;
-            this.allLoaded = false;
         }
+    }
+
+    async loadArticlesPage() {
+        if (!this.hasMoreServerArticles) {
+            return [];
+        }
+        try {
+            const response = await fetch(`${API_BASE}/article/list?limit=${this.batchSize}&offset=${this.nextOffset}`);
+            if (!response.ok) {
+                throw new Error('无法加载文章列表');
+            }
+            const pageArticles = await response.json();
+            if (!Array.isArray(pageArticles)) {
+                throw new Error('文章列表格式无效');
+            }
+
+            const existingIds = new Set(this.articles.map(article => article.id));
+            const newArticles = pageArticles.filter(article => !existingIds.has(article.id));
+            this.articles.push(...newArticles);
+            this.nextOffset += pageArticles.length;
+
+            if (pageArticles.length < this.batchSize) {
+                this.hasMoreServerArticles = false;
+                this.allMetadataLoaded = true;
+            }
+            return newArticles;
+        } catch (error) {
+            console.error('加载文章列表失败:', error);
+            if (this.articles.length === 0) {
+                showNotification('加载文章列表失败，请稍后重试', 2, 'error');
+            }
+            return [];
+        }
+    }
+
+    async ensureAllArticlesLoaded() {
+        if (this.allMetadataLoaded) {
+            return this.articles;
+        }
+        if (!this.fullMetadataPromise) {
+            this.fullMetadataPromise = this.loadArticles().finally(() => {
+                this.fullMetadataPromise = null;
+            });
+        }
+        await this.fullMetadataPromise;
+        return this.articles;
     }
 
     async loadArticles() {
@@ -492,32 +563,51 @@ class ArticlesManager {
             if (!response.ok) {
                 throw new Error('无法加载文章列表');
             }
-            this.articles = await response.json();
+            const articles = await response.json();
 
-            this.articles.sort((a, b) => {
+            articles.sort((a, b) => {
                 const dateA = new Date(a.date);
                 const dateB = new Date(b.date);
                 return dateB - dateA;
             });
+            this.articles = articles;
+            this.nextOffset = this.articles.length;
+            this.hasMoreServerArticles = false;
+            this.allMetadataLoaded = true;
+            this.renderTagsFilter();
         } catch (error) {
             console.error('加载文章列表失败:', error);
-            this.articles = [];
+            if (this.articles.length === 0) {
+                this.articles = [];
+            }
             showNotification('加载文章列表失败，请稍后重试', 2, 'error');
         }
     }
 
     setupScrollListener() {
         const loadingIndicator = document.querySelector('.loading-indicator');
+        if (!loadingIndicator) return;
 
-        const observer = new IntersectionObserver((entries) => {
+        if (this.scrollObserver) {
+            this.scrollObserver.disconnect();
+        }
+
+        this.scrollObserver = new IntersectionObserver(async (entries) => {
             if (entries[0].isIntersecting && !this.loading && !this.allLoaded) {
                 this.loading = true;
                 this.updateLoadingIndicator();
+                const isFiltering = Boolean(this.searchQuery) || this.selectedTags.size > 0;
+                if (!isFiltering && this.currentIndex >= this.articles.length && this.hasMoreServerArticles) {
+                    const added = await this.loadArticlesPage();
+                    if (added.length > 0) {
+                        this.renderTagsFilter();
+                    }
+                }
                 this.renderArticles(true);
             }
         });
 
-        observer.observe(loadingIndicator);
+        this.scrollObserver.observe(loadingIndicator);
     }
 
     updateLoadingIndicator() {
@@ -568,10 +658,79 @@ class ArticlesManager {
         return card;
     }
 
-    initWaline() {
+    ensureWalineStyles() {
+        if (!document.querySelector('link[href*="/css/lib/waline.css"], link[href*="@waline"]')) {
+            const link = document.createElement('link');
+            link.rel = 'stylesheet';
+            link.href = '/css/lib/waline.css';
+            document.head.appendChild(link);
+        }
+    }
+
+    setupLazyWaline() {
+        if (this.walineInitialized) {
+            return;
+        }
+
+        const triggerWaline = () => {
+            if (this.walineObserver) {
+                this.walineObserver.disconnect();
+                this.walineObserver = null;
+            }
+            if (!this.walineInitialized) {
+                this.initWaline();
+            }
+        };
+
+        const commentsSection = document.getElementById('comments');
+        if (commentsSection && 'IntersectionObserver' in window) {
+            if (this.walineObserver) {
+                this.walineObserver.disconnect();
+            }
+            this.walineObserver = new IntersectionObserver((entries) => {
+                if (entries.some(entry => entry.isIntersecting)) {
+                    triggerWaline();
+                }
+            }, { rootMargin: '200px 0px' });
+            this.walineObserver.observe(commentsSection);
+        }
+
+        if (!this.walineFlipListenerAttached) {
+            this.walineFlipListenerAttached = true;
+            document.addEventListener('click', (event) => {
+                if (event.target.closest('#flip-card') && !this.walineInitialized) {
+                    triggerWaline();
+                }
+            });
+        }
+    }
+
+    async initWaline() {
         const walineContainer = document.querySelector('#waline');
+        if (!walineContainer) return null;
+
+        this.walineInitialized = true;
+        if (this.walineObserver) {
+            this.walineObserver.disconnect();
+            this.walineObserver = null;
+        }
+
+        this.ensureWalineStyles();
+        if (!this.walineModulePromise) {
+            this.walineModulePromise = import('@waline/client');
+        }
+        const { init } = await this.walineModulePromise;
+
+        if (this.walineInstance && typeof this.walineInstance.destroy === 'function') {
+            try {
+                this.walineInstance.destroy();
+            } catch (e) {
+                console.warn('销毁旧 Waline 实例失败:', e);
+            }
+        }
+
         walineContainer.innerHTML = '';
-        return init({
+        this.walineInstance = init({
             el: '#waline',
             serverURL: 'https://comment.zygame1314.com',
             placeholder: '说点什么……',
@@ -620,6 +779,7 @@ class ArticlesManager {
                 sofa: '快来发表你的评论吧~',
             }
         });
+        return this.walineInstance;
     }
 
     isArticleOutdated(articleDate) {
@@ -630,12 +790,39 @@ class ArticlesManager {
         return monthsDiff >= 6;
     }
 
+    async loadHighlightJs() {
+        if (!this.hljsPromise) {
+            this.hljsPromise = Promise.all([
+                import('highlight.js/lib/core'),
+                import('highlight.js/styles/atom-one-dark.css'),
+            ]).then(([hljsModule]) => hljsModule.default);
+        }
+        return this.hljsPromise;
+    }
+
     async loadLanguage(language) {
+        const hljs = await this.loadHighlightJs();
         if (hljs.getLanguage(language)) {
             return true;
         }
-        console.warn(`语言包 ${language} 未预先加载。`);
-        return false;
+        const loader = LANGUAGE_LOADERS[language];
+        if (!loader) {
+            console.warn(`语言包 ${language} 未预先加载。`);
+            return false;
+        }
+        try {
+            const langModule = await loader();
+            hljs.registerLanguage(language, langModule.default);
+            if (language === 'js') {
+                hljs.registerLanguage('javascript', langModule.default);
+            } else if (language === 'javascript') {
+                hljs.registerLanguage('js', langModule.default);
+            }
+            return true;
+        } catch (error) {
+            console.error(`加载语言包 ${language} 失败:`, error);
+            return false;
+        }
     }
 
     setupImageZoom(container) {
@@ -869,6 +1056,7 @@ class ArticlesManager {
                         loadingDiv.remove();
 
                         if (loaded) {
+                            const hljs = await this.loadHighlightJs();
                             block.classList.add('hljs');
                             hljs.highlightElement(block);
                         }
@@ -1057,7 +1245,11 @@ class ArticlesManager {
 
             this.renderArticles(false);
             this.setupScrollListener();
-            this.initWaline();
+            if (this.walineInitialized) {
+                await this.initWaline();
+            } else {
+                this.setupLazyWaline();
+            }
 
             this.transitionMask.classList.remove('active');
             this.transitionMask.classList.add('reverse');
