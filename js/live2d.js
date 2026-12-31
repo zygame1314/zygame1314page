@@ -2,8 +2,19 @@ import { showNotification } from './showNotification.js';
 let app;
 let currentModel;
 let live2dInitialized = false;
+let live2dInitializing = false;
 let live2dDisabled = false;
+let live2dLibrariesLoaded = false;
+let live2dScheduled = false;
 const MOBILE_THRESHOLD = 1200;
+
+function isLive2DEnabled() {
+    try {
+        return localStorage.getItem('live2dDisplay') !== 'false';
+    } catch (e) {
+        return true;
+    }
+}
 const modelBasePath = 'https://bucket.zygame1314.com/static/live2d/';
 const modelName = 'Doro';
 const modelJsonPath = `${modelBasePath}${modelName}/${modelName}.model3.json`;
@@ -24,25 +35,29 @@ function loadScript(url) {
     return new Promise((resolve, reject) => {
         const script = document.createElement('script');
         script.src = url;
-        script.async = false;
+        script.async = true;
         script.onload = resolve;
         script.onerror = () => reject(new Error(`加载脚本失败: ${url}`));
         document.head.appendChild(script);
     });
 }
 async function loadLive2dLibraries() {
-    const libraries = [
-        '/js/lib/live2dcubismcore.min.js',
-        '/js/lib/pixi.min.js',
-        '/js/lib/cubism4.min.js'
-    ];
+    if (live2dLibrariesLoaded) {
+        return true;
+    }
     try {
-        for (const url of libraries) {
-            console.log(`正在加载库: ${url}`);
-            await loadScript(url);
-            console.log(`库已加载: ${url}`);
+        console.log('正在并行加载核心库: /js/lib/live2dcubismcore.min.js, /js/lib/pixi.min.js');
+        await Promise.all([
+            loadScript('/js/lib/live2dcubismcore.min.js'),
+            loadScript('/js/lib/pixi.min.js')
+        ]);
+        if (typeof PIXI !== 'undefined') {
+            window.PIXI = PIXI;
         }
+        console.log('正在加载库: /js/lib/cubism4.min.js');
+        await loadScript('/js/lib/cubism4.min.js');
         window.PIXI = PIXI;
+        live2dLibrariesLoaded = true;
         console.log("所有 Live2D 库加载成功。");
         return true;
     } catch (error) {
@@ -64,17 +79,28 @@ async function initializeLive2D() {
         }
         return;
     }
-    if (live2dInitialized) {
-        console.log("Live2D 已初始化，跳过重复初始化。");
+    if (!isLive2DEnabled()) {
+        console.log("Live2D 已被用户设置隐藏，跳过加载。");
+        live2dDisabled = true;
+        if (canvasContainer) {
+            canvasContainer.style.display = 'none';
+        }
         return;
     }
+    if (live2dInitialized || live2dInitializing) {
+        console.log("Live2D 已初始化或正在初始化，跳过重复初始化。");
+        return;
+    }
+    live2dInitializing = true;
     live2dDisabled = false;
     if (!canvasContainer) {
         console.error("未找到 L2dCanvas 容器元素！");
+        live2dInitializing = false;
         return;
     }
     const librariesLoaded = await loadLive2dLibraries();
     if (!librariesLoaded) {
+        live2dInitializing = false;
         if (canvasContainer) {
             canvasContainer.style.display = 'none';
         }
@@ -131,6 +157,8 @@ async function initializeLive2D() {
         if (canvasContainer) {
             canvasContainer.style.display = 'none';
         }
+    } finally {
+        live2dInitializing = false;
     }
 }
 function handleResize() {
@@ -206,10 +234,95 @@ function showTimeGreeting() {
     }
     showLive2dNotification(greeting, 3000, expression);
 }
+function scheduleLive2DInit() {
+    if (live2dScheduled || live2dInitialized || live2dInitializing) {
+        return;
+    }
+    if (window.innerWidth < MOBILE_THRESHOLD) {
+        console.log("Live2D 在移动设备上已禁用。");
+        live2dDisabled = true;
+        if (canvasContainer) {
+            canvasContainer.style.display = 'none';
+        }
+        return;
+    }
+    if (!isLive2DEnabled()) {
+        console.log("Live2D 已被用户设置隐藏，跳过延迟加载。");
+        live2dDisabled = true;
+        if (canvasContainer) {
+            canvasContainer.style.display = 'none';
+        }
+        return;
+    }
+
+    live2dScheduled = true;
+    const interactionEvents = ['pointerdown', 'keydown', 'scroll', 'touchstart'];
+    let idleId = null;
+    let fallbackTimer = null;
+    let triggered = false;
+
+    const cleanup = () => {
+        interactionEvents.forEach(eventName => {
+            window.removeEventListener(eventName, triggerInit, { passive: true });
+        });
+        if (idleId !== null && typeof window.cancelIdleCallback === 'function') {
+            window.cancelIdleCallback(idleId);
+            idleId = null;
+        }
+        if (fallbackTimer !== null) {
+            clearTimeout(fallbackTimer);
+            fallbackTimer = null;
+        }
+    };
+
+    const triggerInit = () => {
+        if (triggered) return;
+        triggered = true;
+        cleanup();
+        initializeLive2D();
+    };
+
+    interactionEvents.forEach(eventName => {
+        window.addEventListener(eventName, triggerInit, { once: true, passive: true });
+    });
+
+    const scheduleIdle = () => {
+        if (triggered) return;
+        if (typeof window.requestIdleCallback === 'function') {
+            idleId = window.requestIdleCallback(triggerInit, { timeout: 3000 });
+        } else {
+            fallbackTimer = setTimeout(triggerInit, 2000);
+        }
+    };
+
+    if (document.readyState === 'complete') {
+        scheduleIdle();
+    } else {
+        window.addEventListener('load', scheduleIdle, { once: true });
+    }
+}
+
+function setupLive2DToggleListener() {
+    const toggle = document.getElementById('live2d-display');
+    if (!toggle) return;
+    toggle.addEventListener('change', () => {
+        if (toggle.checked && !live2dInitialized && !live2dInitializing && window.innerWidth >= MOBILE_THRESHOLD) {
+            if (canvasContainer) {
+                canvasContainer.style.display = '';
+            }
+            initializeLive2D();
+        }
+    });
+}
+
 if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initializeLive2D);
+    document.addEventListener('DOMContentLoaded', () => {
+        setupLive2DToggleListener();
+        scheduleLive2DInit();
+    });
 } else {
-    initializeLive2D();
+    setupLive2DToggleListener();
+    scheduleLive2DInit();
 }
 
 let resizeCheckTimer = null;

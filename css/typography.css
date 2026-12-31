@@ -1,6 +1,7 @@
 @font-face {
     font-family: 'zpix';
     src: url('/font/zpix.woff2') format('woff2');
+    font-display: swap;
 }
 
 h1,

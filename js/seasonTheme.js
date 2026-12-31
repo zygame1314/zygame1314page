@@ -1,5 +1,4 @@
 import { showNotification } from './showNotification.js';
-import { Lunar } from 'lunar-javascript';
 
 const GREETINGS = {
     spring: "借绿意寄深情，万物生长不负春光。🌸",
@@ -35,8 +34,16 @@ export async function getCurrentThemeKey() {
     const day = date.getDate();
     let theme = null;
     let lunar;
+    let Lunar;
 
-    if (typeof Lunar !== 'undefined' || Lunar) {
+    try {
+        const lunarModule = await import('lunar-javascript');
+        Lunar = lunarModule.Lunar || lunarModule.default?.Lunar;
+    } catch (e) {
+        console.error("Failed to load lunar-javascript:", e);
+    }
+
+    if (typeof Lunar !== 'undefined' && Lunar) {
         try {
             lunar = Lunar.fromDate(date);
             const lunarMonth = lunar.getMonth();
